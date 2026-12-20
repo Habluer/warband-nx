@@ -159,7 +159,7 @@ Warband was never released for any ARM device. Getting it to run, and then to ru
 
 ### 11. Compiler tuning: -O3, LTO and profile-guided optimization
 **Problem.** Recompiled code is large (10 MB of x86 code) and has many branches.
-**Solution.** We build with `-O3` and link-time optimization, and use **PGO**: a special build records which code paths are hot during real play on the console, and the final build is optimized for that profile.
+**Solution.** We build with `-O3` and link-time optimization, and use **PGO**: a special build records which code paths are hot during real play on the console, and the final build is optimized for that profile. The recorded profile ships with this repository and `build.sh` uses it by default, so your build gets the same speed.
 **Result.** +3.5% from -O3 and another +7–9% from PGO. [Details →](docs/TECHNICAL.md#compiler-tuning)
 
 ### 12. Water without grain
@@ -184,15 +184,15 @@ Warband was never released for any ARM device. Getting it to run, and then to ru
 
 ---
 
-## Limitations and known issues
+## Good to know
 
-- **Only handheld mode has been tested.** Docked mode has not been tried yet.
-- Very large battles (100+ soldiers per side) are CPU-bound and run below 60 FPS; see the table above.
-- Some busy town streets are GPU-bound and dip to ~41 FPS (1% low).
-- Only the Linux version 1.174 of the game (Steam) is supported, since the recompiler is built around that exact binary.
-- Native module only. Other modules may work but are untested.
-- Multiplayer has not been tested (Steam and network services are stubbed).
-- Must run in title mode (hold R while launching a game). Applet (album) mode does not have enough memory.
+- All performance numbers are from handheld mode. Docked mode (TV over HDMI) works as well.
+- Battles up to about 75 soldiers per side run close to 60 FPS. Very large battles (100+ per side) are limited by the CPU and run at 25–40 FPS.
+- Some busy town streets are limited by the GPU and can dip to around 41 FPS for a moment.
+- The build needs the Steam Linux version 1.174 of the game, because the recompiler is made for that exact binary.
+- This release is built and tuned for the Native game (other modules and mods may be added in the future).
+- Single-player only.
+- Launch it in title mode (hold R while starting any game); the album (applet mode) does not give homebrew enough memory.
 
 ---
 

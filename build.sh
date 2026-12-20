@@ -1,5 +1,5 @@
 #!/bin/bash
-# build.sh WARBAND_DIR [--no-mesa] [--no-hd] [--jobs N] [--out DIR] [--pgo-gen | --pgo-use DIR]
+# build.sh WARBAND_DIR [--no-mesa] [--no-hd] [--jobs N] [--out DIR] [--no-pgo | --pgo-use DIR | --pgo-gen]
 #
 # Builds the Switch port from YOUR copy of Mount & Blade: Warband 1.174 for Linux (Steam) and lays out everything
 # for the SD card in <out>/sd (default ./out/sd): copy the contents of <out>/sd to the root of the card.
@@ -11,10 +11,13 @@
 #   --no-hd       TexturesHD neither packed nor copied (saves ~370 MB on the card)
 #   --jobs N      parallel compile jobs (default: all cores)
 #   --out DIR     work and output folder (default ./out)
+#   By default the deko3d build is optimised with the profile recorded on a console for the release build
+#   (pgo/profile.tar.gz: profile-guided optimisation, +7..9% fps in battles).
+#   --no-pgo      without it (only needed when you changed the code and have no profile for it yet)
+#   --pgo-use DIR with your own profile instead (the .gcda files from sdmc:/switch/warband/pgo/)
 #   --pgo-gen     the deko3d build records a profile instead (switch/warband_dk.nro, runs slowly): put
 #                 switch/warband/bench_dk.cfg with "armies=60,100;warmup=10;seconds=40" on the card, start the game
 #                 once, then copy sdmc:/switch/warband/pgo/ back and use it with --pgo-use
-#   --pgo-use DIR the deko3d build optimised with that profile (+7..9% fps in battles)
 #
 # Steps (each is skipped when its output is already there; delete <out>/work/<step>.done to redo one):
 #   1 lift     mb_warband_linux -> C (lifter/), plus the fill_buffers hook (tools/par/fbpar.py)
@@ -26,14 +29,17 @@
 set -euo pipefail
 
 SHA_1174=ed567634aa6d1ed293e74917d9a23beac7d13e810cb7902e13d8f4fb9ae1849c     # mb_warband_linux, 1.174 (Steam buildid 23983102)
+# the compiler the release build and its profile were made with (a profile only fits the same GCC)
+DKP_IMAGE=devkitpro/devkita64@sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282
 ROOT=$(cd "$(dirname "$0")" && pwd)
-GAME= OUT=$ROOT/out MESA=1 HD=1 JOBS=$(nproc) PGO=
+GAME= OUT=$ROOT/out MESA=1 HD=1 JOBS=$(nproc) PGO=use PGODIR=
 while [ $# -gt 0 ]; do
     case $1 in
         --no-mesa) MESA=0 ;;
         --no-hd) HD=0 ;;
         --jobs) JOBS=$2; shift ;;
         --out) OUT=$2; shift ;;
+        --no-pgo) PGO= ;;
         --pgo-gen) PGO=gen ;;
         --pgo-use) PGO=use; PGODIR=$(cd "$2" && pwd); shift ;;
         -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
@@ -57,11 +63,11 @@ command -v docker >/dev/null || { echo "docker is needed" >&2; exit 1; }
 
 log "docker images"
 docker build -q -t warband-nx-tools "$ROOT/tools/docker" >/dev/null
-docker image inspect devkitpro/devkita64 >/dev/null 2>&1 || docker pull devkitpro/devkita64
+docker image inspect "$DKP_IMAGE" >/dev/null 2>&1 || docker pull "$DKP_IMAGE"
 U="$(id -u):$(id -g)"
 MOUNTS=(-v "$ROOT:$ROOT:ro" -v "$OUT:$OUT" -v "$GAME:$GAME:ro")
 tools() { docker run --rm -u "$U" -e HOME=/tmp "${MOUNTS[@]}" -w "$ROOT" warband-nx-tools bash -c "$1"; }
-dkp() { docker run --rm -u "$U" -e HOME=/tmp "${MOUNTS[@]}" -w "$ROOT" devkitpro/devkita64 bash -c "$1"; }
+dkp() { docker run --rm -u "$U" -e HOME=/tmp "${MOUNTS[@]}" -w "$ROOT" "$DKP_IMAGE" bash -c "$1"; }
 done_() { [ -f "$W/$1.done" ]; }
 mark() { touch "$W/$1.done"; }
 
@@ -101,13 +107,17 @@ fi
 
 # ---------------------------------------------------------------- 5 nro
 COMMON="-f build/Makefile.nx -j$JOBS MOPP_CACHE=1 FASTALLOC=1 FINAL=1 GEN=$W/gen"
-DKOUT=$W/nxdk${PGO:+-pgo$PGO}
+DKOUT=$W/nxdk-${PGO:-nopgo}${PGODIR:+-own}
 DK="$COMMON DKGL=1 PAR_SKEL=1 PAR_RENDER=1 PAR_FB=1 OUT=$DKOUT GENOUT=$DKOUT/gen"
 if [ "$PGO" = gen ]; then
     DK="$DK PGO=gen"
 else
     DK="$DK LTO=1"
-    if [ "$PGO" = use ]; then mkdir -p "$DKOUT/gen"; cp "$PGODIR"/*.gcda "$DKOUT/gen/"; DK="$DK PGO=use"; fi
+    if [ "$PGO" = use ]; then      # the .gcda files next to the objects, where GCC looks for them
+        mkdir -p "$DKOUT/gen"
+        if [ -n "$PGODIR" ]; then cp "$PGODIR"/*.gcda "$DKOUT/gen/"; else tar -xzf "$ROOT/pgo/profile.tar.gz" -C "$DKOUT/gen"; fi
+        DK="$DK PGO=use"
+    fi
 fi
 log "5/6 warband_dk.nro (deko3d${PGO:+, PGO=$PGO})"
 dkp "make $DK VERSION='1.174'" > "$W/nro-dk.log" 2>&1 || { tail -30 "$W/nro-dk.log"; exit 1; }

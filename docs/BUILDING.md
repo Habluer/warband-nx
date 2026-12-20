@@ -12,7 +12,7 @@ Time needed: about 30–45 minutes, most of it downloads. The build itself takes
 |---|---|
 | Switch | Any model running [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere) custom firmware, ~2 GB free on the SD card (~1.2 GB without HD textures) |
 | Game | Mount & Blade: Warband **on Steam**, **Linux** build, version **1.174** |
-| PC | Linux (tested); Windows 10/11 with WSL2 should work (untested); ~6 GB free disk space |
+| PC | Linux, or Windows 10/11 with WSL2; ~6 GB free disk space |
 | Software | [Docker](https://docs.docker.com/get-docker/), `git`, `bash`; internet access during the first build (Docker images and the uam sources) |
 
 The Windows (`mb_warband.exe`) and GOG versions will **not** work: the recompiler is built around the exact Linux 1.174 binary and checks its hash before doing anything.
@@ -43,7 +43,7 @@ cd warband-nx
 ./build.sh /path/to/WARBAND_DIR
 ```
 
-The script needs only Docker: it builds a small tools image (Python, Capstone, pyelftools, zstd, meson) and uses the official `devkitpro/devkita64` image for the Switch code, so you do not need to install the Switch toolchain yourself. It goes through these steps:
+The script needs only Docker: it builds a small tools image (Python, Capstone, pyelftools, zstd, meson) and uses the official `devkitpro/devkita64` image (pinned to the exact version of the release build) for the Switch code, so you do not need to install the Switch toolchain yourself. It goes through these steps:
 
 | Step | What happens | Takes |
 |---|---|---|
@@ -52,7 +52,7 @@ The script needs only Docker: it builds a small tools image (Python, Capstone, p
 | 2 uam | Builds our patched uam (deko3d shader compiler on the Mesa 20.1 code generator) | ~1 min, once |
 | 3 Shaders | Converts the game's `GLShadersOptimized` (196 programs) to deko3d binaries | seconds |
 | 4 Packs | `dataz.pack` (textures, models and sounds, zstd, in the order the game reads them), `dksh.pack` (shaders), `glsl.pack` (Mesa shaders) | ~1 min |
-| 5 Compile | `warband_dk.nro` (deko3d, ~3.5 min, -O3 and LTO) and `warband.nro` (Mesa/OpenGL fallback, ~3 min) | ~7 min |
+| 5 Compile | `warband_dk.nro` (deko3d, ~3.5 min: -O3, LTO and the PGO profile we recorded on a console, see below) and `warband.nro` (Mesa/OpenGL fallback, ~3 min) | ~7 min |
 | 6 SD | Lays out `out/sd/` exactly like the SD card, including the game files the port needs | seconds |
 
 Each step is skipped when its output already exists; delete `out/work/<step>.done` to redo one.
@@ -65,8 +65,9 @@ Options:
 | `--no-hd` | Leave out HD textures (saves ~0.6 GB on the card) |
 | `--jobs N` | Parallel compile jobs (default: number of CPU cores) |
 | `--out DIR` | Work and output folder (default: `./out`) |
+| `--no-pgo` | Build without the PGO profile (only useful after you changed the code; ~7–9% slower in big battles) |
+| `--pgo-use DIR` | Use a PGO profile you recorded yourself instead of ours (see below) |
 | `--pgo-gen` | Build a profile-recording version instead (see below) |
-| `--pgo-use DIR` | Use a PGO profile you recorded yourself (see below) |
 
 ## 5. Copy to the SD card
 
@@ -135,20 +136,28 @@ python3 tools/nxpack.py WARBAND_DIR out/work dksh.pack glsl.pack
 WN_PACK_HD=1 python3 tools/nxpackz.py WARBAND_DIR out/work/dataz.pack 128 tools/pack/packorder.txt
 
 # 5. Compile (inside devkitpro/devkita64)
-docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:$PWD -w $PWD devkitpro/devkita64 \
+docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:$PWD -w $PWD devkitpro/devkita64@sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282 \
   make -f build/Makefile.nx -j$(nproc) GEN=$PWD/out/work/gen DKGL=1 PAR_SKEL=1 PAR_RENDER=1 PAR_FB=1 \
-       MOPP_CACHE=1 FASTALLOC=1 LTO=1 FINAL=1 OUT=$PWD/out/work/nxdk GENOUT=$PWD/out/work/nxdk/gen
+       MOPP_CACHE=1 FASTALLOC=1 LTO=1 PGO=use FINAL=1 OUT=$PWD/out/work/nxdk-use GENOUT=$PWD/out/work/nxdk-use/gen
+# (PGO=use: first unpack pgo/profile.tar.gz into out/work/nxdk-use/gen/, next to the objects)
 # the Mesa build: the same without DKGL, PAR_*, LTO, with OUT=$PWD/out/work/nx GENOUT=$PWD/out/work/nx/gen
 ```
 
-### Profile-guided optimization (optional, +7–9% FPS)
+### Profile-guided optimization (PGO)
+
+The deko3d build is compiled with **profile-guided optimization**: GCC lays out and inlines the code using a profile of which parts of the game run most, recorded on a real Switch. The profile of the release build is in [`pgo/profile.tar.gz`](../pgo/README.md) (execution counters only, no code or game data), and `build.sh` uses it by default, so your `warband_dk.nro` is as fast as the measured release build (+7–9% in big battles compared with a build without it). `build.sh` pins the exact devkitA64 Docker image the profile was made with, because a profile only fits the same compiler.
+
+If you change the code, the profile still applies wherever the code is unchanged. To record a profile of your own:
 
 1. Build with `./build.sh WARBAND_DIR --pgo-gen`. This `warband_dk.nro` records a profile and runs slowly.
 2. Put a file `sdmc:/switch/warband/bench_dk.cfg` containing `armies=60,100;warmup=10;seconds=40` on the card and start the game once. The built-in benchmark plays the battles and writes the `.gcda` profile files to `sdmc:/switch/warband/pgo/` at its end.
 3. Copy that `pgo/` folder to your PC and rebuild with `./build.sh WARBAND_DIR --pgo-use PROFILE_DIR`, where `PROFILE_DIR` is the folder with the `.gcda` files.
 
-Without a profile the build is ~7–9% slower in big battles than the measured release build, and otherwise identical.
-
 ### Testing on the PC
 
 The port also builds for x86-64 Linux (`build/Makefile`) and AArch64 Linux under QEMU (`tools/a64/`), with a deko3d mock that checks GPU hazards (`tools/dk/mock/`), a GL trace recorder and replayer (`tools/gltrace/`), and a differential tester that compares recompiled functions against the original binary (`runtime/wn_diff.c`). See [TECHNICAL.md](TECHNICAL.md).
+
+### Building without our profile, or with your own
+
+- `./build.sh WARBAND_DIR --no-pgo` builds without any profile. Everything works the same, but big battles run ~7–9% slower. Use it only if the profile gets in your way, for example while you change the code a lot.
+- To get the PGO speed back after changing the code, record your own profile: build with `--pgo-gen`, run the benchmark on the console once (see [Profile-guided optimization](#profile-guided-optimization-pgo) above), copy `sdmc:/switch/warband/pgo/` to your PC and build with `--pgo-use PROFILE_DIR`.

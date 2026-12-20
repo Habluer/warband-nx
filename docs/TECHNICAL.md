@@ -170,7 +170,7 @@ We also evaluated splitting the AI itself across cores. It would give ~12% at th
 | -O2 → -O3 | 54.5 → 56.4 FPS | 35.9 → 36.7 FPS |
 | + PGO | → 58.3 FPS (+7%) | → 39.0 FPS (+8.6%) |
 
-PGO (profile-guided optimization): a special build records branch and call counts while the built-in benchmark plays battles on the console; the release build uses that profile to lay out and inline the hot paths. Link-time optimization is on as well.
+PGO (profile-guided optimization): a special build records branch and call counts while the built-in benchmark plays battles on the console; the release build uses that profile to lay out and inline the hot paths. Link-time optimization is on as well. The profile is in `pgo/profile.tar.gz` and `build.sh` uses it by default, with the Docker image pinned to the compiler that recorded it.
 
 ## Loading
 
