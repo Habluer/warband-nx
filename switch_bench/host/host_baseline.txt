@@ -1,0 +1,5 @@
+host: Model name: AMD Ryzen 3 5300U with Radeon Graphics, gcc 15.2.0 -O2 (x86-64 baseline SSE2), pinned to CPU 2
+run 0: skel 7.797 ms  scene 0.507 ms  ai 0.236 ms  total 8.539 ms  checksum 13582937.000
+run 1: skel 7.974 ms  scene 0.510 ms  ai 0.240 ms  total 8.723 ms  checksum 13582937.000
+run 2: skel 7.773 ms  scene 0.506 ms  ai 0.238 ms  total 8.517 ms  checksum 13582937.000
+cur MHz cpu2:  3873.982

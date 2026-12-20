@@ -1,0 +1,168 @@
+# Nintendo Switch build (run inside the devkitpro/devkita64 docker image):
+#   docker run --rm -u $(id -u):$(id -g) -v $HOME:$HOME -w $PWD devkitpro/devkita64 make -f build/Makefile.nx -j8 GEN=... OUT=...
+GEN   ?= $(HOME)/warband-nx-out/gen
+# DKGL=1: GL on the deko3d layer (runtime/nx/dkgl); the lifted code is the same, its objects are shared
+ifeq ($(DKGL),1)
+OUT   ?= $(HOME)/warband-nx-out/nxdk
+# -O3 (the console A/B of 12-11: +2..3.5% fps, render thread -5%); its own objects of the lifted code
+OPT   ?= -O3
+GENOUT ?= $(HOME)/warband-nx-out/nxdk/gen-o3
+else
+OUT   ?= $(HOME)/warband-nx-out/nx
+GENOUT ?= $(OUT)/gen
+endif
+RT    := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../runtime)
+DEVKITPRO ?= /opt/devkitpro
+PREFIX := $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-
+CC    := $(PREFIX)gcc
+CXX   := $(PREFIX)g++
+GAMEDIR ?= sdmc:/switch/warband/
+# OPT: the optimisation flags (a variant build with others: OPT=-O3 VARIANT=o3 OUT=... GENOUT=...)
+OPT   ?= -O2
+ARCH  := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
+INC   := -I$(GEN) -I$(RT) -I$(RT)/nx -I$(DEVKITPRO)/libnx/include -I$(DEVKITPRO)/portlibs/switch/include
+CFLAGS = $(OPT) $(ARCH) -D__SWITCH__ -MMD -MP -DWN_DYNIMG -DWN_NX_GAMEDIR='"$(GAMEDIR)"' -fno-strict-aliasing -ffp-contract=off -fno-math-errno \
+         -fwrapv -fexceptions $(INC) -Wno-unused-label
+LDFLAGS = -specs=$(DEVKITPRO)/libnx/switch.specs $(ARCH) -L$(DEVKITPRO)/portlibs/switch/lib -L$(DEVKITPRO)/libnx/lib \
+          -Wl,-Map,$(OUT)/warband.map
+LIBS  := -lSDL2 -lglad -lEGL -lglapi -ldrm_nouveau -lstdc++ -lzstd -lnx -lm
+GENSRC := $(sort $(wildcard $(GEN)/*.c))
+GENXX  := $(sort $(wildcard $(GEN)/*.cc))
+GENOBJ := $(patsubst $(GEN)/%.c,$(GENOUT)/%.o,$(GENSRC)) $(patsubst $(GEN)/%.cc,$(GENOUT)/%.o,$(GENXX))
+RTOBJ  := $(OUT)/rt/wn_eh.o $(OUT)/rt/wn_fstream_x86.o $(OUT)/rt/wn_main.o $(OUT)/rt/wn_shims.o $(OUT)/rt/wn_native.o $(OUT)/rt/wn_native_sort.o $(OUT)/rt/wn_split.o $(OUT)/rt/wn_nx_main.o $(OUT)/rt/wn_nx_libc.o \
+          $(OUT)/rt/wn_nx_stubs.o $(OUT)/rt/wn_nx_input.o $(OUT)/rt/wn_nx_pad.o $(OUT)/rt/wn_nx_setup.o $(OUT)/rt/wn_nx_launcher.o $(OUT)/rt/wn_nx_quality.o $(OUT)/rt/wn_nx_post.o $(OUT)/rt/wn_nx_glfilter.o $(OUT)/rt/wn_fmod.o $(OUT)/rt/wn_nx_prof.o $(OUT)/rt/wn_nx_bench.o $(OUT)/rt/wn_nx_shcache.o $(OUT)/rt/wn_nx_gltime.o $(OUT)/rt/wn_nx_gl.o $(OUT)/rt/wn_thunk_aarch64.o $(OUT)/rt/wn_nx_textfocus.o $(OUT)/rt/wn_nx_iotime.o $(OUT)/rt/wn_nx_filecache.o $(OUT)/rt/wn_nx_pack.o
+
+# the render records' stable sort natively (runtime/wn_native_sort.c)
+LDFLAGS += -Wl,--wrap=f_e35690
+# reading of files timed (runtime/nx/wn_nx_iotime.c)
+LDFLAGS += -Wl,--wrap=_read_r -Wl,--wrap=_open_r -Wl,--wrap=_lseek_r -Wl,--wrap=_close_r
+
+# the homebrew menu's entry: ICON=<256x256 jpg> (default: libnx's icon; tools/nx_icon.sh makes one from your own game files)
+AUTHOR  ?= Switch port (deko3d)
+VERSION ?= 1.174 rc1
+ICON    ?= $(DEVKITPRO)/libnx/default_icon.jpg
+TITLE := Mesa Warband
+ifeq ($(DKGL),1)
+VARIANT_TITLE ?= $(shell echo $(VARIANT) | tr a-z A-Z) Warband
+TITLE := $(if $(VARIANT),$(VARIANT_TITLE),Mount & Blade: Warband)
+CFLAGS += -DWN_DKGL
+CFLAGS += $(if $(VARIANT),-DWN_BENCH_TAG='"_$(VARIANT)"')
+RTOBJ  += $(OUT)/rt/wn_dkgl.o
+# DKDEBUG=1: the validating libdeko3d (every API error is reported through the debug callback, to the log)
+LIBS   := -lSDL2 $(if $(DKDEBUG),-ldeko3dd,-ldeko3d) -lglad -lEGL -lglapi -ldrm_nouveau -lstdc++ -lzstd -lnx -lm
+endif
+
+# PAR_SKEL=1: the skeleton ticks of rglScene::tick on three cores (runtime/wn_par_skel.c)
+ifeq ($(PAR_SKEL),1)
+RTOBJ  += $(OUT)/rt/wn_par_skel.o
+LDFLAGS += -Wl,--wrap=f_e02f40 -Wl,--wrap=f_e1e420 -Wl,--wrap=f_e631d0
+endif
+
+# PAR_RENDER=1: the object renders of rglScene::render on three cores (runtime/wn_par_render.c)
+ifeq ($(PAR_RENDER),1)
+RTOBJ  += $(OUT)/rt/wn_par_render.o
+LDFLAGS += $(foreach f,e01170 dfb900 e26e10 e05120 ddcee0 e26af0 f1b0e0 e40eb0 df8580 eb9c70 eb9cb0 e7d630 e14470 e67a40 ddcc50 e35d80 e0d5f0,-Wl,--wrap=f_$(f))
+endif
+
+# FINAL=1: the release build: no statistics lines in the log (the profilers, the tour and the benchmark stay
+# inactive unless their files are on the card, as in every build)
+ifeq ($(FINAL),1)
+CFLAGS += -DWN_FINAL
+endif
+
+# FASTALLOC=1: small allocations from size classes with per-thread caches (runtime/nx/wn_nx_alloc.c)
+ifeq ($(FASTALLOC),1)
+CFLAGS += -DWN_FASTALLOC
+RTOBJ  += $(OUT)/rt/wn_nx_alloc.o
+endif
+
+# MOPP_CACHE=1: compiled Havok MOPP code kept in sdmc:/switch/warband/mopp/ (runtime/wn_mopp_cache.c)
+ifeq ($(MOPP_CACHE),1)
+RTOBJ  += $(OUT)/rt/wn_mopp_cache.o
+LDFLAGS += -Wl,--wrap=f_120cc00
+endif
+
+# PAR_FB=1: fill_buffers' record loop on several cores (runtime/wn_par_fb.c, tools/par/fbpar.py)
+ifeq ($(PAR_FB),1)
+CFLAGS += -DWN_PAR_FB
+RTOBJ  += $(OUT)/rt/wn_par_fb.o
+endif
+
+# PROFILE=1: inclusive times of the skeleton / render-list / tick functions (runtime/wn_par_probe5.c), printed
+# every 10 s when sdmc:/switch/warband/profile.cfg exists; the two that PAR_SKEL wraps are left out
+ifeq ($(PROFILE),1)
+RTOBJ  += $(OUT)/rt/wn_par_probe5.o
+CFLAGS += -DSKIP_e02f40 -DSKIP_e1e420
+# with PAR_RENDER, which wraps dfb900 itself, that one is left out too
+PROBE_DFB := $(if $(filter 1,$(PAR_RENDER)),,dfb900)
+CFLAGS += $(if $(PROBE_DFB),,-DSKIP_dfb900)
+LDFLAGS += $(foreach f,1095ae0 dfd4f0 107df90 1081450 10a43f0 $(PROBE_DFB) eaf670 e21b30 10d5220 fbfe10 e15620 e1a930 e20ab0 e0dd10 dfe6a0 e3cb10 10f16d0 10f2070 10ef220 10cbaa0 10c6710 10a8870 126ee80 10dbbd0 10d4870 fefed0 1014ce0,-Wl,--wrap=f_$(f))
+endif
+
+# the benchmark's diagnostic battles (runtime/nx/wn_nx_diag.c): allocations, locks, the frame timeline
+# (runtime/nx/wn_nx_frametl.c; the five game functions are split) - each wrapper tests wnx_diag first
+RTOBJ  += $(OUT)/rt/wn_nx_diag.o $(OUT)/rt/wn_nx_frametl.o $(OUT)/rt/wn_nx_tour.o
+LDFLAGS += $(foreach f,eba4c0 eba5b0 ec4da0 ec8ab0 dcfed0 10e1070 ec46b0,-Wl,--wrap=f_$(f)) \
+           $(foreach f,_malloc_r _calloc_r _realloc_r _memalign_r _free_r SDL_LockMutex pthread_mutex_lock,-Wl,--wrap=$(f))
+
+# PGO=gen: counters in every function (libgcov), written by the benchmark at its end to sdmc:/switch/warband/pgo;
+# PGO=use: compiled with that profile (the .gcda files from sdmc:/switch/warband/pgo copied next to the objects in GENOUT:
+# build.sh --pgo-use <dir>)
+# Only the lifted code is instrumented (GENFLAGS): with the runtime too (thread start, TLS, thunks) the console
+# build hung at its start (12-11).
+ifeq ($(PGO),gen)
+GENFLAGS += -fprofile-generate -fprofile-update=single -fno-profile-values      # atomic counters (LL/SC on the A57) made the start minutes long
+CFLAGS  += -DWN_PGO -DWN_GCOV_STRIP='"$(words $(subst /, ,$(abspath $(GENOUT))))"'
+LDFLAGS += -fprofile-generate
+endif
+ifeq ($(PGO),use)
+GENFLAGS += -fprofile-use -fno-profile-values -fprofile-correction -fprofile-partial-training -Wno-missing-profile -Wno-coverage-mismatch
+endif
+
+# LTO=1: link-time optimisation of the lifted code (inlining across its 105 files); the floating point stays as
+# compiled (-ffp-contract=off and the other options travel with each function into the link)
+ifeq ($(LTO),1)
+GENFLAGS += -flto=auto -fno-fat-lto-objects
+LDFLAGS += -flto=auto $(OPT) -ffp-contract=off -fno-strict-aliasing -fwrapv -fno-math-errno
+endif
+
+all: $(OUT)/warband.nro
+
+$(OUT)/warband.nro: $(OUT)/warband.elf
+	$(DEVKITPRO)/tools/bin/nacptool --create "$(TITLE)" "$(AUTHOR)" "$(VERSION)" $(OUT)/warband.nacp
+	$(DEVKITPRO)/tools/bin/elf2nro $< $@ --nacp=$(OUT)/warband.nacp --icon=$(ICON)
+
+$(OUT)/warband.elf: $(GENOBJ) $(RTOBJ)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LIBS)
+
+$(GENOUT)/%.o: $(GEN)/%.c $(GEN)/wn_decls.h $(RT)/wn_rt.h $(RT)/nx/wn_platform.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(GENFLAGS) -c $< -o $@
+
+$(GENOUT)/%.o: $(GEN)/%.cc $(GEN)/wn_decls.h $(RT)/wn_rt.h $(RT)/nx/wn_platform.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(CFLAGS) $(GENFLAGS) -fpermissive -w -c $< -o $@
+
+$(OUT)/rt/%.o: $(RT)/%.cc
+	@mkdir -p $(dir $@)
+	$(CXX) $(CFLAGS) -c $< -o $@
+
+$(OUT)/rt/%.o: $(RT)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OUT)/rt/wn_dkgl.o: $(RT)/nx/dkgl/wn_dkgl.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OUT)/rt/%.o: $(RT)/nx/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OUT)/rt/%.o: $(RT)/nx/%.S
+	@mkdir -p $(dir $@)
+	$(CC) $(ARCH) -c $< -o $@
+.PHONY: all
+
+# header dependencies (-MMD)
+-include $(wildcard $(GENOUT)/*.d $(OUT)/rt/*.d)

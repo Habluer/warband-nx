@@ -1,0 +1,28 @@
+# glplay.nro for the Switch (Mesa GL): docker run ... devkitpro/devkita64 make -f tools/gltrace/Makefile.nx
+OUT   ?= $(HOME)/warband-nx-out/glplay-nx
+SRC   := $(dir $(lastword $(MAKEFILE_LIST)))
+ARCH  := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
+CFLAGS = -O2 $(ARCH) -D__SWITCH__ -I$(DEVKITPRO)/libnx/include -I$(DEVKITPRO)/portlibs/switch/include
+LDFLAGS = -specs=$(DEVKITPRO)/libnx/switch.specs $(ARCH) -L$(DEVKITPRO)/portlibs/switch/lib -L$(DEVKITPRO)/libnx/lib
+LIBS  := -lSDL2 -lEGL -lglapi -ldrm_nouveau -lstdc++ -lnx -lm
+CC    := $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-gcc
+
+$(OUT)/glplay.nro: $(OUT)/glplay.elf
+	$(DEVKITPRO)/tools/bin/nacptool --create "Replay Mesa" "warband-nx" "0.1" $(OUT)/glplay.nacp
+	$(DEVKITPRO)/tools/bin/elf2nro $< $@ --nacp=$(OUT)/glplay.nacp --icon=$(DEVKITPRO)/libnx/default_icon.jpg
+
+$(OUT)/glplay.elf: $(SRC)glplay.c $(SRC)glrec.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LIBS)
+
+# glplay_dk.nro: the same replayer on the deko3d GL layer (runtime/nx/dkgl); release libdeko3d (-ldeko3dd validates every call, for debugging)
+DKGL := $(SRC)../../runtime/nx/dkgl
+$(OUT)/glplay_dk.nro: $(OUT)/glplay_dk.elf
+	$(DEVKITPRO)/tools/bin/nacptool --create "Replay deko3d" "warband-nx" "0.1" $(OUT)/glplay_dk.nacp
+	$(DEVKITPRO)/tools/bin/elf2nro $< $@ --nacp=$(OUT)/glplay_dk.nacp --icon=$(DEVKITPRO)/libnx/default_icon.jpg
+
+$(OUT)/glplay_dk.elf: $(SRC)glplay.c $(SRC)glrec.h $(DKGL)/wn_dkgl.c $(DKGL)/wn_dkgl.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -DGLPLAY_DK -Wall -o $@ $(SRC)glplay.c $(DKGL)/wn_dkgl.c -I$(DKGL) $(LDFLAGS) -lSDL2 -ldeko3d -lnx -lm
+
+all: $(OUT)/glplay.nro $(OUT)/glplay_dk.nro

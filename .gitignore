@@ -1,0 +1,43 @@
+# Game-derived data: never commit (copyrighted binary/assets, disassembly, generated code, memory snapshots)
+*.intel
+lifted.c
+lifted_gen.inc
+switch_bench/romfs/lift/
+*.bin
+mem.bin
+regions.txt
+*.elf
+*.nro
+*.nacp
+*.nso
+*.map
+*.o
+*.so
+switch_bench/build/
+switch_bench/romfs/shaders/
+switch_bench/host/cpu_bench_host
+replay
+out/
+screens/
+__pycache__/
+gen/
+*.pkl
+docs/screenshots/
+# build.sh output (made from your copy of the game: never commit or publish)
+/out/
+# anything else derived from the game
+wn_fb_body.inc
+*.pack
+*.pack.md5
+*.dksh
+programs.bin
+*.dds
+*.brf
+*.ogg
+*.wav
+*.sav
+*.gcda
+*.pam
+*.ppm
+samples_*
+icon.jpg
